@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 
+export type NotificationPriority = 'high' | 'medium' | 'low';
+
 export interface Notification {
   id: string;
   title: string;
@@ -15,6 +17,8 @@ export interface Notification {
   type: 'delivery' | 'system' | 'alert';
   read: boolean;
   createdAt: string;
+  priority?: NotificationPriority;
+  count?: number;
 }
 
 interface NotificationContextValue {
@@ -22,6 +26,7 @@ interface NotificationContextValue {
   unreadCount: number;
   setNotifications: (notifications: Notification[]) => void;
   addNotification: (notification: Notification) => void;
+  addNotifications: (notifications: Notification[]) => void;
   markAllAsRead: () => void;
 }
 
@@ -51,11 +56,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Called directly by the WebSocket handler — updates badge immediately
-  const addNotification = useCallback((notification: Notification) => {
+  const addNotifications = useCallback((items: Notification[]) => {
     setNotificationsState((prev) =>
-      sortNotificationsByNewestFirst([notification, ...prev])
+      sortNotificationsByNewestFirst([...items, ...prev])
     );
   }, []);
+
+  const addNotification = useCallback(
+    (n: Notification) => addNotifications([n]),
+    [addNotifications],
+  );
 
   const markAllAsRead = useCallback(() => {
     setNotificationsState((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -68,6 +78,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         unreadCount,
         setNotifications,
         addNotification,
+        addNotifications,
         markAllAsRead,
       }}
     >

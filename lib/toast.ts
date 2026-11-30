@@ -5,6 +5,8 @@
  */
 
 import axios from '@/lib/httpClient';
+import { logger } from '@/lib/logger';
+import { getErrorMessage } from '@/lib/errors';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? '';
 
@@ -66,6 +68,15 @@ class ToastService {
   private lastNotificationId: string | null = null;
 
   /**
+   * Deduplication guard configuration.
+   * Tracks the last emitted toast so a truly identical toast (same variant +
+   * same message) emitted within this window is suppressed before fan-out.
+   */
+  private readonly DEDUP_WINDOW = 1000; // 1 second
+  private lastEmitted: { variant: ToastVariant; message: string; timestamp: number } | null =
+    null;
+
+  /**
    * Subscribe to toast events
    * @param callback - Function to call when toast should be shown
    * @returns Unsubscribe function
@@ -87,6 +98,28 @@ class ToastService {
     const finalConfig: ToastConfig = {
       ...config,
       duration: config.duration ?? this.DEFAULT_DURATION,
+    };
+
+    // Dedup guard: a last-line defense that suppresses a truly identical toast
+    // (same variant + same message) emitted within a brief window, complementing
+    // the upstream pipeline dedup. Different messages, or any toast after the
+    // window, still emit normally.
+    const now = Date.now();
+    if (
+      this.lastEmitted !== null &&
+      this.lastEmitted.variant === finalConfig.variant &&
+      this.lastEmitted.message === finalConfig.message &&
+      now - this.lastEmitted.timestamp < this.DEDUP_WINDOW
+    ) {
+      // Suppress duplicate toast within the dedup window
+      return;
+    }
+
+    // Record this emission before fan-out so subsequent duplicates can match it
+    this.lastEmitted = {
+      variant: finalConfig.variant,
+      message: finalConfig.message,
+      timestamp: now,
     };
 
     this.listeners.forEach((callback) => callback(finalConfig));
@@ -162,8 +195,8 @@ class ToastService {
         `${API_BASE_URL}/api/notifications/toasts`
       );
       return data;
-    } catch (error: any) {
-      console.error('Failed to fetch toast messages:', error.message);
+    } catch (error: unknown) {
+      logger.warn('Failed to fetch toast messages', getErrorMessage(error, 'Unknown error'));
       return {
         success: false,
         message: 'Failed to fetch notifications',
@@ -182,8 +215,8 @@ class ToastService {
         `${API_BASE_URL}/api/notifications/config`
       );
       return data;
-    } catch (error: any) {
-      console.error('Failed to fetch toast config:', error.message);
+    } catch (error: unknown) {
+      logger.warn('Failed to fetch toast config', getErrorMessage(error, 'Unknown error'));
       return {
         success: false,
         message: 'Failed to fetch configuration',
@@ -199,14 +232,14 @@ class ToastService {
    * Mark a toast notification as read (on backend)
    * @param notificationId - ID of the notification
    */
-  async markAsRead(notificationId: string): Promise<ApiResponse<any>> {
+  async markAsRead(notificationId: string): Promise<ApiResponse<unknown>> {
     try {
       const { data } = await axios.patch(
         `${API_BASE_URL}/api/notifications/${notificationId}/read`
       );
       return data;
-    } catch (error: any) {
-      console.error('Failed to mark notification as read:', error.message);
+    } catch (error: unknown) {
+      logger.warn('Failed to mark notification as read', getErrorMessage(error, 'Unknown error'));
       return {
         success: false,
         message: 'Failed to mark as read',

@@ -7,11 +7,6 @@ import type {
   SetPrimaryWalletResponse,
   ConnectWalletResponse,
 } from '@/types/wallet.types';
-import type {
-  PendingMultiSigResponse,
-  SignMultiSigParams,
-  SignMultiSigResponse,
-} from '@/types/multiSig';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? '';
 const STELLAR_TESTNET_EXPLORER = 'https://testnet.steexp.com/tx/';
@@ -48,45 +43,6 @@ export interface BalanceResponse {
   message?: string;
 }
 
-export interface Signer {
-  publicKey: string;
-  weight: number;
-  approved: boolean;
-}
-
-export interface PendingMultiSigOperation {
-  operationId: string;
-  transactionEnvelope: string;
-  description: string;
-  signaturesRequired: number;
-  currentSignatures: number;
-  signers: Signer[];
-  createdAt: string;
-  status: 'pending' | 'signed' | 'rejected' | 'expired';
-  expiresAt: string;
-}
-
-export interface PendingMultiSigResponse {
-  success: boolean;
-  message: string;
-  operations?: PendingMultiSigOperation[];
-  totalCount?: number;
-}
-
-export interface SignMultiSigParams {
-  operationId: string;
-  signature: string;
-  signerPublicKey: string;
-}
-
-export interface SignMultiSigResponse {
-  success: boolean;
-  message: string;
-  transactionHash?: string;
-  operationId?: string;
-  currentSignatures?: number;
-}
-
 /**
  * walletService — responsible for all wallet-related API communication.
  * The hook calls this; components never call this directly.
@@ -97,6 +53,14 @@ class WalletService {
   private static instance: WalletService;
   private balanceCache: WalletBalance | null = null;
   private lastFetchTime: number = 0;
+  private cacheOwner: string | null = null;
+  private fetchGeneration = 0;
+  private inFlight: { owner: string | null; generation: number; promise: Promise<WalletBalance> } | null = null;
+
+  private ownerToken(): string | null {
+    if (typeof window === 'undefined') return null;
+    try { return window.localStorage.getItem('authToken'); } catch { return null; }
+  }
   private readonly CACHE_DURATION = 30000; // 30 seconds
 
   private constructor() {}
@@ -113,48 +77,38 @@ class WalletService {
    * Uses cache to prevent unnecessary API calls
    */
   async fetchBalance(forceRefresh = false): Promise<WalletBalance> {
-    // Check cache first
-    if (!forceRefresh && this.isCacheValid()) {
-      return this.balanceCache!;
-    }
+    const owner = this.ownerToken();
+    if (!forceRefresh && this.isCacheValid()) return this.balanceCache!;
+    if (!forceRefresh && this.inFlight?.owner === owner) return this.inFlight.promise;
 
-    try {
-      const response = await fetch('/api/wallet/balance', {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('authToken')}`,
-        },
+    const generation = ++this.fetchGeneration;
+    const promise = api.get<{ data: WalletBalance }>('/wallet/balance')
+      .then(({ data }) => {
+        const balance = data.data;
+        if (!balance || !['available', 'locked', 'pending', 'total'].every(
+          (field) => typeof balance[field as keyof WalletBalance] === 'number' &&
+            Number.isFinite(balance[field as keyof WalletBalance]),
+        ) || typeof balance.currency !== 'string' || !balance.currency.trim()) {
+          throw new Error('The backend returned an invalid wallet balance');
+        }
+        if (this.ownerToken() !== owner) throw new Error('Wallet account changed during balance request');
+        if (generation === this.fetchGeneration) {
+          this.balanceCache = balance;
+          this.cacheOwner = owner;
+          this.lastFetchTime = Date.now();
+        }
+        return balance;
+      })
+      .catch((error: unknown) => {
+        if (generation === this.fetchGeneration && this.ownerToken() === owner &&
+          this.cacheOwner === owner && this.balanceCache) return this.balanceCache;
+        throw error;
+      })
+      .finally(() => {
+        if (this.inFlight?.generation === generation) this.inFlight = null;
       });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch balance: ${response.statusText}`);
-      }
-
-      const data = await response.json();
-
-      // Validate response structure
-      const balance: WalletBalance = {
-        available: data.data.available || 0,
-        locked: data.data.locked || 0,
-        pending: data.data.pending || 0,
-        total: data.data.total || 0,
-        currency: data.data.currency || 'USD',
-      };
-
-      // Update cache
-      this.balanceCache = balance;
-      this.lastFetchTime = Date.now();
-
-      return balance;
-    } catch (error) {
-      console.error('Error fetching wallet balance:', error);
-      // Return cached balance if available, otherwise default
-      if (this.balanceCache) {
-        return this.balanceCache;
-      }
-      throw error;
-    }
+    this.inFlight = { owner, generation, promise };
+    return promise;
   }
 
   /**
@@ -176,6 +130,7 @@ class WalletService {
    * Used for optimistic UI updates
    */
   getCachedBalance(): WalletBalance | null {
+    if (this.cacheOwner !== this.ownerToken()) this.clearCache();
     return this.balanceCache;
   }
 
@@ -193,7 +148,7 @@ class WalletService {
 
   private isCacheValid(): boolean {
     return (
-      this.balanceCache !== null &&
+      this.getCachedBalance() !== null &&
       Date.now() - this.lastFetchTime < this.CACHE_DURATION
     );
   }
@@ -221,6 +176,9 @@ class WalletService {
    * Clear the cache (useful for logout or balance updates)
    */
   clearCache(): void {
+    this.fetchGeneration += 1;
+    this.inFlight = null;
+    this.cacheOwner = this.ownerToken();
     this.balanceCache = null;
     this.lastFetchTime = 0;
   }
@@ -276,50 +234,70 @@ class WalletService {
   }
 
   /**
-   * Fetch pending multi-signature operations for a wallet address.
+   * Fetch every Web3 wallet linked to the authenticated account.
+   * The backend owns this list; it is never synthesized on the client.
    */
-  async getPendingMultiSigOperations(
-    walletAddress: string
-  ): Promise<{ success: boolean; message?: string; operations?: import('@/hooks/useMultiSigApprovals').PendingMultiSigOperation[] }> {
-    try {
-      const response = await fetch(`/api/wallet/multisig/pending?address=${encodeURIComponent(walletAddress)}`, {
-        headers: {
-          Authorization: `Bearer ${typeof localStorage !== 'undefined' ? localStorage.getItem('authToken') : ''}`,
-        },
-      });
-      const data = await response.json();
-      return { success: response.ok, operations: data.data, message: data.message };
-    } catch (error) {
-      console.error('Error fetching multi-sig operations:', error);
-      return { success: false, message: 'Failed to fetch pending operations' };
+  async getConnectedWallets(signal?: AbortSignal): Promise<ConnectedWallet[]> {
+    const { data } = await axios.get<ConnectedWalletsResponse>(
+      `${API_BASE_URL}/api/wallet/connected`,
+      { signal }
+    );
+
+    if (!data.success || !Array.isArray(data.data)) {
+      throw new Error(data.message || 'Failed to fetch connected wallets');
     }
+
+    return data.data;
   }
 
   /**
-   * Submit a signature for a multi-sig operation.
+   * Link a wallet to the authenticated account.
    */
-  async signMultiSigOperation(params: {
-    operationId: string;
-    signature: string;
-    signerPublicKey: string;
-  }): Promise<{ success: boolean; message?: string; currentSignatures?: number }> {
-    try {
-      const response = await fetch('/api/wallet/multisig/sign', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${typeof localStorage !== 'undefined' ? localStorage.getItem('authToken') : ''}`,
-        },
-        body: JSON.stringify(params),
-      });
-      const data = await response.json();
-      return { success: response.ok, message: data.message, currentSignatures: data.currentSignatures };
-    } catch (error) {
-      console.error('Error signing multi-sig operation:', error);
-      return { success: false, message: 'Failed to sign operation' };
+  async connectWallet(
+    address: string,
+    walletType: string = 'freighter'
+  ): Promise<ConnectWalletResponse> {
+    const { data } = await axios.post<ConnectWalletResponse>(
+      `${API_BASE_URL}/api/wallet/connected`,
+      { address, provider: walletType, walletType }
+    );
+
+    if (!data.success) {
+      throw new Error(data.message || 'Failed to connect wallet');
     }
+
+    return data;
   }
 
+  /**
+   * Mark a linked wallet as the account's primary wallet.
+   */
+  async setPrimaryWallet(walletId: string): Promise<SetPrimaryWalletResponse> {
+    const { data } = await axios.put<SetPrimaryWalletResponse>(
+      `${API_BASE_URL}/api/wallet/connected/${walletId}/primary`
+    );
+
+    if (!data.success) {
+      throw new Error(data.message || 'Failed to set primary wallet');
+    }
+
+    return data;
+  }
+
+  /**
+   * Unlink a single wallet from the authenticated account.
+   */
+  async disconnectWallet(walletId: string): Promise<DisconnectResponse> {
+    const { data } = await axios.delete<DisconnectResponse>(
+      `${API_BASE_URL}/api/wallet/connected/${walletId}`
+    );
+
+    if (!data.success) {
+      throw new Error(data.message || 'Failed to disconnect wallet');
+    }
+
+    return data;
+  }
 }
 
 export const walletService = WalletService.getInstance();
