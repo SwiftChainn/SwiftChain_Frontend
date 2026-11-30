@@ -114,7 +114,7 @@ export function useDriverEarnings(): UseDriverEarningsResult {
   );
 
   const exportPayouts = () => {
-    driverEarningsService.exportPayouts(payouts);
+    driverEarningsService.exportPayouts(payoutsQuery.data ?? []);
   };
 
   const withdrawMutation = useMutation({
