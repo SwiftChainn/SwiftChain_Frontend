@@ -2,10 +2,14 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DriverReputation } from '../DriverReputation';
 import { useDriverReputation } from '@/hooks/useDriverReputation';
+import { useDriverRatingDistribution } from '@/hooks/useDriverRatingDistribution';
 
 // Mock the useDriverReputation hook
 jest.mock('@/hooks/useDriverReputation', () => ({ useDriverReputation: jest.fn() }));
 const mockedUseDriverReputation = useDriverReputation as jest.Mock;
+
+jest.mock('@/hooks/useDriverRatingDistribution', () => ({ useDriverRatingDistribution: jest.fn() }));
+const mockedUseDriverRatingDistribution = useDriverRatingDistribution as jest.Mock;
 
 describe('DriverReputation', () => {
   afterEach(() => {
@@ -112,4 +116,46 @@ it('closes the explanation with Escape and restores focus to its trigger', async
   await userEvent.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+describe('rating distribution trigger', () => {
+  beforeEach(() => {
+    mockedUseDriverReputation.mockReturnValue({ onChainScore: null, isLoading: false, error: null, refetch: jest.fn() });
+    mockedUseDriverRatingDistribution.mockReturnValue({
+      data: { counts: [{ star: 5, count: 2 }], average: 5 },
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
+  });
+
+  it('renders the trigger and keeps the dialog closed without fetching', () => {
+    render(<DriverReputation driverId="driver-a" standardRating={4.8} />);
+    expect(screen.getByRole('button', { name: 'View rating distribution' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockedUseDriverRatingDistribution).not.toHaveBeenCalled();
+  });
+
+  it('opens the distribution dialog for the driver, closes on Escape and restores focus', async () => {
+    render(<DriverReputation driverId="driver-a" standardRating={4.8} />);
+    const trigger = screen.getByRole('button', { name: 'View rating distribution' });
+    await userEvent.click(trigger);
+    expect(screen.getByRole('dialog', { name: 'Rating distribution' })).toBeInTheDocument();
+    expect(mockedUseDriverRatingDistribution).toHaveBeenCalledWith('driver-a');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it('opens only the dialog that was requested', async () => {
+    render(<DriverReputation driverId="driver-a" standardRating={4.8} />);
+    await userEvent.click(screen.getByRole('button', { name: 'More information about reputation scores' }));
+    expect(screen.getByRole('dialog', { name: 'About Reputation Scores' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Rating distribution' })).not.toBeInTheDocument();
+  });
+
+  it('does not render the trigger without a driverId', () => {
+    render(<DriverReputation driverId="" standardRating={4.8} />);
+    expect(screen.queryByRole('button', { name: 'View rating distribution' })).not.toBeInTheDocument();
+  });
 });

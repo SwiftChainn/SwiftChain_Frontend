@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
-import { StarIcon, ShieldCheckIcon, InformationCircleIcon, XMarkIcon } from '@heroicons/react/24/solid';
+import { StarIcon, ShieldCheckIcon, InformationCircleIcon, XMarkIcon, ChartBarIcon } from '@heroicons/react/24/solid';
 import { useDriverReputation } from '@/hooks/useDriverReputation';
+import { RatingDistributionDialog } from './RatingDistributionDialog';
 
 function ReputationModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
@@ -42,6 +43,7 @@ interface DriverReputationProps { driverId: string; standardRating: number }
 
 export function DriverReputation({ driverId, standardRating }: DriverReputationProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isRatingsOpen, setIsRatingsOpen] = useState(false);
   const { onChainScore, isLoading, error, refetch } = useDriverReputation(driverId);
   const rating = Number.isFinite(standardRating) ? standardRating.toFixed(1) : '—';
 
@@ -53,6 +55,13 @@ export function DriverReputation({ driverId, standardRating }: DriverReputationP
           <StarIcon className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
           <span>{rating}</span>
         </div>
+        {driverId && (
+          <button type="button" onClick={() => setIsRatingsOpen(true)}
+            className="rounded p-1 text-gray-500 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-gray-400"
+            aria-label="View rating distribution">
+            <ChartBarIcon className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         <button type="button" onClick={() => setIsModalOpen(true)}
           className="rounded p-1 text-gray-500 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-gray-400"
           aria-label="More information about reputation scores">
@@ -74,6 +83,9 @@ export function DriverReputation({ driverId, standardRating }: DriverReputationP
         </div>
       ) : null}
       <ReputationModal open={isModalOpen} onClose={() => setIsModalOpen(false)} />
+      {driverId && (
+        <RatingDistributionDialog driverId={driverId} open={isRatingsOpen} onClose={() => setIsRatingsOpen(false)} />
+      )}
     </div>
   );
 }
