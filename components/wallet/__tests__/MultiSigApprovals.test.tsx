@@ -638,4 +638,56 @@ describe('MultiSigApprovals Component', () => {
     expect(signButton).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByText(/2 of 2 signatures required/i)).toHaveAttribute('aria-live', 'polite');
   });
+
+  test.each([
+    [0, 2],
+    [1, 3],
+    [2, 3],
+  ])(
+    'should expose aria-disabled and status for %i of %i signatures',
+    async (current, required) => {
+      mockUseMultiSigApprovals.mockReturnValue({
+        ...HIGH_VALUE_DEFAULTS,
+        operations: [
+          { ...MOCK_OPERATION, currentSignatures: current, signaturesRequired: required },
+        ],
+        isLoading: false,
+        error: null,
+        isSigning: false,
+        fetchPendingOperations: jest.fn(),
+        signOperation: jest.fn(),
+        refreshOperations: jest.fn(),
+      });
+
+      render(<MultiSigApprovals />);
+
+      const signButton = await screen.findByRole('button', { name: /Sign Operation/i });
+      expect(signButton).toHaveAttribute('aria-disabled', 'true');
+      expect(
+        screen.getByText(`disabled, ${current} of ${required} signatures required`)
+      ).toHaveAttribute('id', signButton.getAttribute('aria-describedby'));
+    }
+  );
+
+  test('should not call signOperation when the threshold is already met', async () => {
+    const mockSign = jest.fn();
+    mockUseMultiSigApprovals.mockReturnValue({
+      ...HIGH_VALUE_DEFAULTS,
+      operations: [{ ...MOCK_OPERATION, currentSignatures: 2 }],
+      isLoading: false,
+      error: null,
+      isSigning: false,
+      fetchPendingOperations: jest.fn(),
+      signOperation: mockSign,
+      refreshOperations: jest.fn(),
+    });
+
+    render(<MultiSigApprovals />);
+
+    const signButton = await screen.findByRole('button', { name: /All signatures collected/i });
+    fireEvent.click(signButton);
+
+    expect(signButton).toHaveAttribute('aria-disabled', 'false');
+    expect(mockSign).not.toHaveBeenCalled();
+  });
 });
