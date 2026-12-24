@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { EnterpriseDashboard } from '../EnterpriseDashboard';
 import { useFleet } from '@/hooks/useFleet';
 import type { Driver, FleetSummary } from '@/types/fleet';
@@ -193,6 +193,37 @@ describe('EnterpriseDashboard', () => {
     expect(screen.getByText('Driver 0')).toBeInTheDocument();
     expect(screen.getByText('Driver 20')).toBeInTheDocument();
     expect(screen.queryByText('Driver 21')).not.toBeInTheDocument();
+    expect(screen.queryByText('Driver 999')).not.toBeInTheDocument();
+  });
+  it('renders the rows for the scrolled position when the table is scrolled', () => {
+    const drivers: Driver[] = Array.from({ length: 1000 }, (_, i) => ({
+      ...mockDrivers[0],
+      id: `driver-${i}`,
+      name: `Driver ${i}`,
+    }));
+    mockedUseFleet.mockReturnValue({
+      drivers,
+      summary: { ...mockSummary, totalDrivers: drivers.length },
+      isLoading: false,
+      error: null,
+      refetch: jest.fn(),
+    });
+
+    render(<EnterpriseDashboard />);
+
+    const body = screen.getByRole('rowgroup', { name: 'Driver rows' });
+    expect(screen.getByText('Driver 0')).toBeInTheDocument();
+
+    // Scroll to row 500 (56px per row).
+    act(() => {
+      body.scrollTop = 500 * 56;
+      fireEvent.scroll(body);
+    });
+
+    const rows = within(body).getAllByRole('row');
+    expect(rows.length).toBeLessThan(40);
+    expect(screen.getByText('Driver 500')).toBeInTheDocument();
+    expect(screen.queryByText('Driver 0')).not.toBeInTheDocument();
     expect(screen.queryByText('Driver 999')).not.toBeInTheDocument();
   });
 });
