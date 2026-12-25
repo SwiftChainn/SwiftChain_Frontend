@@ -43,8 +43,8 @@ export const shipmentWizardSchema = senderSchema
   .merge(cargoSchema)
   .merge(paymentSchema);
 
-export type ShipmentWizardValues = z.infer<typeof shipmentWizardSchema>;
-// z.coerce fields accept unknown input in zod 4, so the form input type differs from the parsed output.
+export type ShipmentWizardValues = z.output<typeof shipmentWizardSchema>;
+/** Raw form values: coerced fields (weightKg, amountXlm) accept any input. */
 export type ShipmentWizardInput = z.input<typeof shipmentWizardSchema>;
 export type ShipmentWizardStep = 0 | 1 | 2;
 
